@@ -12,6 +12,7 @@ vi.mock("@/lib/ai/web-access.server", () => ({ searchPublicWeb: vi.fn() }));
 
 import { runChat, streamChat } from "../model-gateway.server";
 import { ProviderError } from "../model-gateway.base";
+import type { RunArgs, StreamEvent } from "../model-gateway.base";
 
 const originalEnv = { ...process.env };
 
@@ -68,7 +69,7 @@ describe("native lane routing through the model gateway", () => {
           new Response(JSON.stringify({ data: [{ id: "qwen3:8b-q4_K_M" }] }), { status: 200 }),
       ),
     );
-    baseGateway.streamChat.mockImplementation(async function* (call) {
+    baseGateway.streamChat.mockImplementation(async function* (call: RunArgs) {
       yield { type: "text", delta: "local answer" };
       yield {
         type: "done",
@@ -81,7 +82,7 @@ describe("native lane routing through the model gateway", () => {
         },
       };
     });
-    const events = [];
+    const events: StreamEvent[] = [];
     for await (const event of streamChat({
       provider: "compatible",
       model: "qwen3:8b-q4_K_M",
@@ -97,8 +98,10 @@ describe("native lane routing through the model gateway", () => {
     expect(call.maxTokens).toBe(512);
     expect(call.messages.at(-1).content).toContain("/no_think");
     expect(events.map((event) => event.type)).toEqual(["text", "done"]);
-    expect(events.at(-1).result.provider).toBe("compatible");
-    expect(events.at(-1).result.model).toBe("qwen3:8b-q4_K_M");
+    const finalEvent = events.at(-1);
+    if (!finalEvent || finalEvent.type !== "done") throw new Error("Expected a completed stream event");
+    expect(finalEvent.result.provider).toBe("compatible");
+    expect(finalEvent.result.model).toBe("qwen3:8b-q4_K_M");
     expect(baseGateway.runChat).not.toHaveBeenCalled();
   });
   it("does not fall back outside the caller's allowed providers during native streaming", async () => {
