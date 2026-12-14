@@ -13,7 +13,9 @@
 -- Unindexed uploads stay readable by their uploader for one hour.
 -- No bucket is created, no other bucket is rewritten, and no rows are backfilled.
 
-do $$
+do $
+declare
+  missing text;
 begin
   if to_regclass('public.memory_documents') is null then
     raise exception 'memory_documents must exist before the knowledge storage gate';
@@ -21,7 +23,36 @@ begin
   if to_regprocedure('private.is_org_member(uuid)') is null then
     raise exception 'private.is_org_member(uuid) must exist before the knowledge storage gate';
   end if;
-end $$;
+  if to_regclass('storage.objects') is null then
+    raise exception 'storage.objects must exist before the knowledge storage gate';
+  end if;
+
+  select string_agg(required.column_name, ', ' order by required.column_name)
+    into missing
+  from (values ('user_id'), ('org_id'), ('storage_path')) as required(column_name)
+  where not exists (
+    select 1 from information_schema.columns as column_info
+    where column_info.table_schema = 'public'
+      and column_info.table_name = 'memory_documents'
+      and column_info.column_name = required.column_name
+  );
+  if missing is not null then
+    raise exception 'memory_documents has an incompatible schema; missing columns: %', missing;
+  end if;
+
+  select string_agg(required.column_name, ', ' order by required.column_name)
+    into missing
+  from (values ('id'), ('bucket_id'), ('name'), ('created_at')) as required(column_name)
+  where not exists (
+    select 1 from information_schema.columns as column_info
+    where column_info.table_schema = 'storage'
+      and column_info.table_name = 'objects'
+      and column_info.column_name = required.column_name
+  );
+  if missing is not null then
+    raise exception 'storage.objects has an incompatible schema; missing columns: %', missing;
+  end if;
+end $;
 
 create or replace function private.knowledge_object_owner_read(_object_id uuid)
 returns boolean
