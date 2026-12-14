@@ -173,4 +173,53 @@ await denied("select * from storage.objects");
 await denied("select private.knowledge_object_owner_read($1)", [ownObject]);
 
 await db.close();
+
+const incompatible = new PGlite();
+await incompatible.exec(`
+  create role anon;
+  create role authenticated;
+  create schema auth;
+  create schema private;
+  create schema storage;
+  create table public.memory_documents(
+    id uuid primary key,
+    user_id uuid not null,
+    org_id uuid
+  );
+  create table storage.objects(
+    id uuid primary key,
+    bucket_id text not null,
+    name text not null,
+    created_at timestamptz not null default now()
+  );
+  create function auth.uid() returns uuid language sql stable as $
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  $;
+  create function private.is_org_member(_org uuid) returns boolean
+    language sql stable as $ select false $;
+`);
+
+await assert.rejects(
+  () => incompatible.exec(`begin;\n${migration}\ncommit;`),
+  /incompatible schema|missing columns/i,
+);
+passed += 1;
+const incompatibleArtifacts = await incompatible.query(`
+  select
+    to_regprocedure('private.knowledge_object_owner_read(uuid)') is not null as predicate_exists,
+    exists (
+      select 1 from pg_policies
+      where schemaname = 'storage'
+        and tablename = 'objects'
+        and policyname like 'blackstar_knowledge_strict_%'
+    ) as restrictive_policy_exists
+`);
+check(
+  incompatibleArtifacts.rows[0]?.predicate_exists === false &&
+    incompatibleArtifacts.rows[0]?.restrictive_policy_exists === false,
+  "an incompatible partial schema fails before creating the predicate or any restrictive policy",
+);
+await incompatible.exec("rollback;");
+await incompatible.close();
+
 console.log(`Knowledge storage: ${passed} isolated checks passed.`);
