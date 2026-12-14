@@ -163,6 +163,53 @@ async function tryProviderModels(args: RunArgs, provider: Provider, model: strin
     : new base.ProviderError("Model call failed.", 500, false);
 }
 
+/**
+ * Collects a provider stream internally so native-first recovery can happen
+ * before any event escapes to the caller. The public stream emits the completed
+ * result only after provider identity and fallback have been finalized.
+ */
+async function tryProviderStreamBuffered(args: RunArgs, provider: Provider, model: string): Promise<ChatResult> {
+  let lastError: unknown;
+  const providerAccess = args.providerAccess?.provider === provider ? args.providerAccess : null;
+  for (const candidate of modelCandidates(provider, model, providerAccess)) {
+    const bootstrap = isAstraGroqBootstrapRequest(provider, candidate);
+    const transportProvider = bootstrap ? "groq" : provider;
+    const callArgs = { ...args, provider: transportProvider, model: candidate, providerAccess };
+    try {
+      const events = provider === "gemini"
+        ? streamGeminiNative(callArgs)
+        : base.streamChat(callArgs);
+      let result: ChatResult | null = null;
+      for await (const event of events) {
+        if (event.type === "done") result = event.result;
+      }
+      if (!result) {
+        throw new base.ProviderError("The model provider returned an incomplete stream.", 502, true);
+      }
+      return bootstrap
+        ? { ...result, provider: "compatible", model: candidate }
+        : result;
+    } catch (error) {
+      if (args.signal?.aborted || (error instanceof base.ProviderError && error.status === 499)) {
+        throw new base.ProviderError("Run cancelled.", 499, false);
+      }
+      if (error instanceof base.ProviderError && error.status === 429) markRateLimited(provider);
+      lastError = error;
+      const canTryAnotherModel =
+        error instanceof base.ProviderError &&
+        ((error.retryable &&
+          (error.status >= 500 ||
+            (provider === "openai" && error.status === 429) ||
+            (provider === "gemini" && error.status === 429))) ||
+          (provider === "gemini" && error.status === 404));
+      if (!canTryAnotherModel) break;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new base.ProviderError("Model stream failed.", 500, false);
+}
+
 async function rescueAuthorizedWebSearch(args: RunArgs, primaryProvider: Provider, primaryModel: string) {
   if (!args.tools?.some((tool) => tool.name === "web_search")) return null;
   const query = latestUserQuery(args.messages);
@@ -284,6 +331,21 @@ export async function* streamChat(args: RunArgs): AsyncGenerator<StreamEvent> {
     args.messages,
     blackstarAstraContextCompactionOptions(args.provider, args.model),
   );
+  if (shouldUseAstraNativeLane(args)) {
+    const result = await executeAstraNativeLane({
+      ...args,
+      invoke: (call) => tryProviderStreamBuffered(call, call.provider, call.model),
+      fallbackProviders: fallbackOrder(args.provider).filter((provider) => provider !== "compatible"),
+    });
+    activeProviderByConversation.set(args.messages, {
+      provider: result.provider,
+      model: result.model,
+    });
+    if (result.text) yield { type: "text", delta: result.text };
+    if (result.toolCalls.length) yield { type: "tool_calls", toolCalls: result.toolCalls };
+    yield { type: "done", result };
+    return;
+  }
   if (args.provider === "gemini") {
     const candidates = modelCandidates("gemini", args.model);
     for (const [index, model] of candidates.entries()) {
