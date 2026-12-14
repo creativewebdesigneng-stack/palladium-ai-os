@@ -11,6 +11,7 @@ vi.mock("../model-gateway.base", async () => {
 vi.mock("@/lib/ai/web-access.server", () => ({ searchPublicWeb: vi.fn() }));
 
 import { runChat, streamChat } from "../model-gateway.server";
+import { ProviderError } from "../model-gateway.base";
 
 const originalEnv = { ...process.env };
 
@@ -100,5 +101,62 @@ describe("native lane routing through the model gateway", () => {
     expect(events.at(-1).result.model).toBe("qwen3:8b-q4_K_M");
     expect(baseGateway.runChat).not.toHaveBeenCalled();
   });
+  it("does not fall back outside the caller's allowed providers during native streaming", async () => {
+    process.env["BLACKSTAR_NATIVE_PRIMARY"] = "true";
+    process.env["OPENAI_COMPATIBLE_BASE_URL"] = "http://127.0.0.1:11434/v1";
+    process.env["BLACKSTAR_NATIVE_MODEL"] = "qwen3:8b-q4_K_M";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ data: [{ id: "qwen3:8b-q4_K_M" }] }), { status: 200 }),
+      ),
+    );
+    baseGateway.streamChat.mockImplementation(async function* () {
+      throw new ProviderError("local stream unavailable", 503, true);
+    });
+    const collect = async () => {
+      for await (const _event of streamChat({
+        provider: "compatible",
+        model: "qwen3:8b-q4_K_M",
+        messages: [{ role: "user", content: "Say ready" }],
+        allowedProviders: ["compatible"],
+      })) {
+        // No event should escape before a completed provider result exists.
+      }
+    };
+    await expect(collect()).rejects.toThrow("local stream unavailable");
+    expect(baseGateway.streamChat).toHaveBeenCalledTimes(1);
+    expect(baseGateway.runChat).not.toHaveBeenCalled();
+  });
+
+  it("never falls back after native streaming cancellation", async () => {
+    process.env["BLACKSTAR_NATIVE_PRIMARY"] = "true";
+    process.env["OPENAI_COMPATIBLE_BASE_URL"] = "http://127.0.0.1:11434/v1";
+    process.env["BLACKSTAR_NATIVE_MODEL"] = "qwen3:8b-q4_K_M";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ data: [{ id: "qwen3:8b-q4_K_M" }] }), { status: 200 }),
+      ),
+    );
+    baseGateway.streamChat.mockImplementation(async function* () {
+      throw new ProviderError("Run cancelled.", 499, false);
+    });
+    const collect = async () => {
+      for await (const _event of streamChat({
+        provider: "compatible",
+        model: "qwen3:8b-q4_K_M",
+        messages: [{ role: "user", content: "Say ready" }],
+      })) {
+        // Cancellation must terminate before publishing any output.
+      }
+    };
+    await expect(collect()).rejects.toThrow("Run cancelled.");
+    expect(baseGateway.streamChat).toHaveBeenCalledTimes(1);
+    expect(baseGateway.runChat).not.toHaveBeenCalled();
+  });
+
 
 });
