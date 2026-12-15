@@ -1,8 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import Screen from "@/screens/DeveloperPortal";
+import DocsPanel from "@/components/dev-portal/DocsPanel";
 
-function SpatialPage() {
- return <div className="blackstar-core-page blackstar-audit-page"><Screen /></div>;
+function DocumentationPage() {
+  return (
+    <main className="blackstar-core-page blackstar-audit-page">
+      <div className="mx-auto w-full max-w-6xl">
+        <header className="mb-6">
+          <p className="text-xs font-semibold uppercase tracking-[.22em] text-violet-400">Blackstar developer resources</p>
+          <h1 className="mt-2 text-3xl font-semibold text-white">Documentation</h1>
+          <p className="mt-2 max-w-2xl text-sm text-zinc-400">API references, integration guidance and examples for building with Blackstar.</p>
+        </header>
+        <DocsPanel />
+      </div>
+    </main>
+  );
 }
 
 export const Route = createFileRoute("/_shell/_app/docs")({
@@ -16,5 +27,5 @@ export const Route = createFileRoute("/_shell/_app/docs")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: SpatialPage,
+  component: DocumentationPage,
 });
