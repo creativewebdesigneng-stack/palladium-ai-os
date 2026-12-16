@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - fix/dependency-audit-remediation-20261216
+    paths-ignore:
+      - bun.lock
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   refresh-lock:
@@ -19,10 +21,14 @@ jobs:
           bun-version: 1.3.14
       - name: Resolve dependency graph and regenerate lockfile
         run: bun install
-      - name: Upload generated lockfile
-        uses: actions/upload-artifact@v7
-        with:
-          name: bun-lock-refresh
-          path: bun.lock
-          if-no-files-found: error
-          retention-days: 1
+      - name: Commit regenerated lockfile
+        run: |
+          if ! git diff --quiet -- bun.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bun.lock
+            git commit -m "chore(deps): refresh Bun lockfile"
+            git push
+          else
+            echo "Bun lockfile is already current."
+          fi
