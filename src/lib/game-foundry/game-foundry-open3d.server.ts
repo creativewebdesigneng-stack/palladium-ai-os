@@ -23,11 +23,11 @@ function endpoint() {
   if (url.username || url.password || url.search || url.hash) throw new Error('Invalid free 3D worker URL.');
   return base;
 }
-async function callOpen3d(path: string, method: 'GET' | 'POST', payload?: object) {
+async function callOpen3d(path: string, method: 'GET' | 'POST', payload?: object, timeoutMs = 25000) {
   const response = await fetch(`${endpoint()}${path}`,{
     method, headers: { Authorization: `Bearer ${key()}`, ...(payload ? {'Content-Type':'application/json'} : {}) },
     ...(payload ? {body:JSON.stringify(payload)}:{}),
-    signal:AbortSignal.timeout(25000), redirect:'manual',
+    signal:AbortSignal.timeout(timeoutMs), redirect:'manual',
   });
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new Error('Free 3D worker authentication or model access failed. Check the self-hosted worker token.');
@@ -64,7 +64,8 @@ function assetResponse(json:Record<string,unknown>,model:Open3dModel,jobId:strin
 export async function open3dHealth() {
   if(!isOpen3dConfigured())return {connected:false,models:[] as Open3dModel[]};
   try {
-    const response=await callOpen3d('/v1/health','GET');
+    // Health is part of the page's initial overview request; keep an unavailable worker from holding the UI open.
+    const response=await callOpen3d('/v1/health','GET',undefined,5000);
     const value=response['models'];
     if(!Array.isArray(value))return {connected:false,models:[] as Open3dModel[]};
     const models=OPEN3D_MODELS.filter(m=>value.some(x=>x && typeof x==='object' && (x as any).id===m && (x as any).ready===true));
