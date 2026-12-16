@@ -12,7 +12,7 @@ describe("paid plan catalogue database reconciliation", () => {
   });
 
   it("deactivates legacy Explorer and aligns monthly plan prices with the server catalogue", () => {
-    expect(migration).toMatch(/where code = 'explorer'[\s\S]*?is_active = false/);
+    expect(migration).toMatch(/set[\s\S]*?is_active = false[\s\S]*?where code = 'explorer'/);
     expect(migration).toContain("price_pence = 15000");
     expect(migration).toContain("price_pence = 150000");
     expect(migration).toContain("price_pence = 350000");
