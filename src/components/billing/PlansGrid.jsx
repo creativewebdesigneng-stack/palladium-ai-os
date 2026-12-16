@@ -4,11 +4,12 @@ import { Star, Loader2 } from 'lucide-react';
 import { listPlans } from '@/lib/platform/platform.functions';
 import { useAuth } from '@/lib/AuthContext';
 import { getPlanKey } from '@/lib/permissions';
+import { pricePenceForPlan } from '@/lib/billing/catalog';
 
-const GRAD = { explorer: 'from-zinc-400 to-zinc-600', builder: 'from-violet-500 to-indigo-500', business: 'from-emerald-500 to-teal-500', enterprise: 'from-fuchsia-500 to-purple-500' };
-const CODE_TO_KEY = { explorer: 'free', builder: 'pro', business: 'business', enterprise: 'enterprise' };
+const GRAD = { builder: 'from-violet-500 to-indigo-500', business: 'from-emerald-500 to-teal-500', enterprise: 'from-fuchsia-500 to-purple-500' };
+const CODE_TO_KEY = { builder: 'pro', business: 'business', enterprise: 'enterprise' };
 
-export default function PlansGrid({ onSelect }) {
+export default function PlansGrid({ onSelect, interval = 'monthly' }) {
   const { user } = useAuth();
   const currentKey = getPlanKey(user);
   const [plans, setPlans] = useState([]);
@@ -27,14 +28,17 @@ export default function PlansGrid({ onSelect }) {
   if (loading) return <div className="flex items-center gap-2 p-6 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading plans…</div>;
   if (error) return <p className="p-4 text-xs text-rose-300">{error}</p>;
 
+  // The database supplies feature/limit descriptions, but checkout prices are
+  // deliberately taken from the same allow-listed catalogue as the server
+  // checkout handler. Legacy Explorer is not a purchasable tier.
+  const purchasablePlans = plans.filter((plan) => pricePenceForPlan(plan.code, interval) !== null);
+
   return (
-    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-      {plans.map((p, i) => {
+    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {purchasablePlans.map((p, i) => {
         const isCurrent = CODE_TO_KEY[p.code] === currentKey;
-        const isContact = p.code === 'enterprise';
-        const isFree = p.code === 'explorer';
-        const price = (p.price_pence ?? 0) / 100;
-        const limits = p.limits ?? {};
+        const pricePence = pricePenceForPlan(p.code, interval);
+        const price = (pricePence ?? 0) / 100;
         return (
           <motion.div key={p.code} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
             className={`relative flex flex-col rounded-2xl border p-4 ${p.code === 'builder' ? 'border-violet-400/40 bg-violet-500/[.06]' : 'border-white/10 bg-white/[.035]'}`}>
@@ -50,12 +54,12 @@ export default function PlansGrid({ onSelect }) {
               <h3 className="text-sm font-semibold text-white">{p.name}</h3>
             </div>
             <div className="mt-3">
-              <span className="text-2xl font-semibold text-white">{isContact ? 'Custom' : `£${price}`}</span>
-              {!isContact && <span className="text-[11px] text-zinc-500"> / {p.billing_interval ?? 'month'}</span>}
+              <span className="text-2xl font-semibold text-white">£{price.toLocaleString('en-GB')}</span>
+              <span className="text-[11px] text-zinc-500"> / {interval === 'yearly' ? 'year' : 'month'}</span>
             </div>
             {p.description && <p className="mt-2 text-[11px] text-zinc-500">{p.description}</p>}
             <div className="mt-4 space-y-2 text-[11px]">
-              {Object.entries(limits).map(([k, v]) => (
+              {Object.entries(p.limits ?? {}).map(([k, v]) => (
                 <div key={k} className="flex items-center justify-between">
                   <span className="text-zinc-500 capitalize">{k.replace(/_/g, ' ')}</span>
                   <span className="font-medium text-zinc-300">{v === -1 ? 'Unlimited' : v}</span>
@@ -64,13 +68,13 @@ export default function PlansGrid({ onSelect }) {
             </div>
             <button onClick={() => onSelect?.(CODE_TO_KEY[p.code] ?? p.code)}
               disabled={isCurrent}
-              className={`mt-4 w-full rounded-xl px-3 py-2 text-xs font-medium ${isCurrent ? 'cursor-default border border-white/10 text-zinc-500' : isContact ? 'border border-fuchsia-400/30 text-fuchsia-300 hover:bg-fuchsia-500/10' : isFree ? 'border border-white/10 text-zinc-300 hover:bg-white/5' : 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:opacity-90'}`}>
-              {isCurrent ? 'Current Plan' : isContact ? 'Contact Sales' : isFree ? 'Downgrade' : `Choose ${p.name}`}
+              className={`mt-4 w-full rounded-xl px-3 py-2 text-xs font-medium ${isCurrent ? 'cursor-default border border-white/10 text-zinc-500' : 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:opacity-90'}`}>
+              {isCurrent ? 'Current Plan' : `Choose ${p.name}`}
             </button>
           </motion.div>
         );
       })}
-      {plans.length === 0 && <p className="col-span-full text-xs text-zinc-500">No plans are available right now.</p>}
+      {purchasablePlans.length === 0 && <p className="col-span-full text-xs text-zinc-500">No paid plans are available right now.</p>}
     </div>
   );
 }
