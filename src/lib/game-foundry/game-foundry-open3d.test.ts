@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getGameFoundryCapabilities, submitGameFoundryAsset, getGameFoundryAssetJob } from './game-foundry-runtime.server';
+import { open3dHealth } from './game-foundry-open3d.server';
 
 const previous = {
   url: process.env['GAME_FOUNDRY_OPEN3D_URL'],
@@ -27,6 +28,14 @@ const submitted=()=>new Response(JSON.stringify({id:'123e4567-e89b-12d3-a456-426
   {status:202,headers:{'content-type':'application/json'}});
 
 describe('no-credit triple open-source Game Foundry generator lane',()=>{
+  it('bounds the optional worker health probe to five seconds',async()=>{
+    enableWorker();
+    const timeoutSpy=vi.spyOn(AbortSignal,'timeout');
+    vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(health(['shap-e']));
+    await expect(open3dHealth()).resolves.toEqual({connected:true,models:['shap-e']});
+    expect(timeoutSpy).toHaveBeenCalledWith(5000);
+  });
+
   it('never silently submits to FAL when the free worker is unavailable',async()=>{
     delete process.env['GAME_FOUNDRY_OPEN3D_URL'];delete process.env['GAME_FOUNDRY_OPEN3D_TOKEN'];
     process.env['FAL_API_KEY']='billing-locked';
